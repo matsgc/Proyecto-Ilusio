@@ -1,0 +1,24 @@
+Propuesta del proyecto final
+
+- Titulo: Ilusio
+
+- Contexto y problema: se supone que el villano tiene que ser un ilusionista o mago que intente engañar al 
+					   jugador en un juego de buscar la pelota entre vasos que moverá el villano.
+
+- Ambientacion: Pensaba en que se estuviera como que en un cuarto obscuro que no se alcance a ver la pared 
+				y se pierda el piso en el fondo, otra opcion sería una habitacion un poco más iluminada y que
+				esté adornada con artefactos extraños.
+
+- ¿Es primera persona o 3ra persona? Primera persona.
+
+- Mecanicas: mover camara y seleccionar los vasos
+
+- ¿Como se determinará si se gana o se pierde?. pues se podría hacer infinito o ponerle un marcador de ira del 
+												villano que cuando se llene se pueda hacer algo o directamente 
+												ganar
+
+- Alcances y limitaciones. la idea base si se podría llegar a realizar, probablemente se pueda agregar expresiones
+						   al villano, tipo las de akinator que hace cuando no sabe cual personaje escogiste o
+						   cuando está confiado.
+
+- Motor: raylib, aun que puede que sea Opengl
