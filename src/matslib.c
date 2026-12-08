@@ -1,6 +1,5 @@
 #include "matslib.h"
 
-
 //nodos
 typedef struct Vertice
 {
@@ -28,6 +27,18 @@ typedef struct Triangulo
 	struct Triangulo *sig;
 }Triangulo;
 
+typedef struct MovimientoVaso {
+    int posA; // Índice de posición en mesa (0, 1 o 2)
+    int posB; // Índice de posición en mesa (0, 1 o 2)
+    struct MovimientoVaso *sig;
+} MovimientoVaso;
+
+typedef struct ColaMovimientos {
+    MovimientoVaso *frente;
+    MovimientoVaso *final;
+    int cantidad;
+} ColaMovimientos;
+
 
 int texture_id;
 float tex_u[256], tex_v[256];
@@ -37,7 +48,7 @@ int contador_frame = 0;
 int animando = 0;
 
 float rot_x = 0.0f;
-float rot_y = 0.0f;
+float rot_y = 180.0f;
 float rot_z = 0.0f;
 
 //grafo global
@@ -46,13 +57,42 @@ Triangulo *triangulos = NULL;
 
 float escala = 1.0f;
 float trans_x = 0.0f;
-float trans_y = 0.0f;
-float trans_z = 0.0f;
+float trans_y = 0.85f;
+float trans_z = 3.3f;
 int modo_dibujo = 1;
 
 int Projection = 3;
 int normalizar = 1;
-int villano = 0; //0 = normal; 1 = villano
+int villano = 1; //0 = normal; 1 = villano
+
+float mesaY = -0.5f;
+float vasosZ = 2.6f;
+int vasoConPelota = 1;
+int vasoHover = -1;
+int vasoElegido = -1;
+float elevacionVaso[3] = { 0.0f, 0.0f, 0.0f };
+
+Vector3 posVasos[3] = {
+    { -1.1f, -0.5f, 2.6f },
+    {  0.0f, -0.5f, 2.6f },
+    {  1.1f, -0.5f, 2.6f }
+};
+
+int estadoJuego = ESTADO_MOSTRAR;
+ColaMovimientos colaMezcla = { NULL, NULL, 0 };
+
+// Mapeo: puestoVaso[0] dice en qué carril X (-1.1, 0.0, 1.1) está el vaso 0
+int carrilDeVaso[3] = { 0, 1, 2 };
+float xCarriles[3]  = { -1.1f, 0.0f, 1.1f };
+
+// Variables internas de animación del intercambio actual
+static int movActivo = 0;
+static int vasoA = -1, vasoB = -1;
+static float inicioAx = 0.0f, metaAx = 0.0f;
+static float inicioBx = 0.0f, metaBx = 0.0f;
+static float progresoMov = 0.0f;
+static float velocidadMezcla = 3.2f; // Más alto = mezcla más rápida
+static float temporizadorEstado = 0.0f;
 
 void leerArchivoVertices(Vertice **grafo, char nombre_archivo[])
 {
@@ -294,6 +334,13 @@ Triangulo *crearNodoTriangulo()
 	return nuevo;
 }
 
+Vertice *buscarVertice(Vertice *grafo, int id)
+{
+	while(grafo != NULL && grafo->id != id)
+		grafo = grafo->sig;
+	return grafo;
+}
+
 int *buscarLabel(char label[])
 {
 	int *rgb = (int *) malloc(sizeof(int) * 3);
@@ -383,174 +430,6 @@ void calcularNormal(Vertice *a, Vertice *b, Vertice *c, float n[3])
 	n[0] /= largo; n[1] /= largo; n[2] /= largo;
 }
 
-void imprimirTeclas()
-{
-	puts("0: Default\n1: Feliz\n2: Enojado\n3: Triste");
-	puts("Vistas:\n7: Perspective\n8: Ortho\n9: Frustum");
-	puts("Rotar:\nw/s: eje x\na/d: eje y\nx/c: eje z");
-	puts("Trasladar:\n Flechas:\n Arriba/Abajo: eje y\n Izq/Der: eje x\nn/m: eje z");
-	puts("Activar/Desactivar normalizacion: g");
-	puts("r: Reset\n+/-: Escala");
-	puts("Q/ESC: Salir");
-}
-
-//funcion de la pantalla
-/*void display(void)
-{
-	Vertice *aux = grafo_global;
-
-	float pos_luz[] = {2.0f, 3.0f, 6.0f, 1.0f};
-  	glLightfv(GL_LIGHT0, GL_POSITION, pos_luz);
-
-	//para reiniciar el color de fondo
-	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-
-	if (modo_dibujo == 1) {
-		glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
-	} else if ( modo_dibujo == 2){
-		glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
-	} else {
-		glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
-	}
-
-	glPushMatrix();
-    	glTranslatef(trans_x, trans_y, trans_z);
-		glRotatef(rot_x, 1.0f, 0.0f, 0.0f);
-		glRotatef(rot_y, 0.0f, 1.0f, 0.0f);
-		glRotatef(rot_z, 0.0f, 0.0f, 1.0f);
-		glScalef(escala, escala, escala);
-
-		//definimos el grosor y el color del punto
-		if (modo_dibujo  !=2){
-			glPointSize(8.0f);
-			glColor3f(1.0f, 0.0f, 0.0f);
-
-			//imprimimos el punto
-			glBegin(GL_POINTS);
-
-				while(aux != NULL)
-				{
-					glVertex3f(aux->x, aux->y, aux->z);
-					aux = aux->sig;
-				}
-
-			glEnd();			
-		}
-
-		if(modo_dibujo != 2){
-			//reestablecemos la cabeza
-			aux = grafo_global;
-			glColor3f(0.6f, 0.0f, 1.0f);
-			glBegin(GL_LINES);
-
-				while(aux != NULL)
-				{
-					Arista *ls = aux->ls;
-					while(ls != NULL)
-					{
-						glVertex3f(aux->x, aux->y, aux->z);
-						glVertex3f((ls->destino)->x, (ls->destino)->y, (ls->destino)->z);
-						ls = ls->sig;
-					}
-					aux = aux->sig;
-				}
-
-			glEnd();
-		}
-		glEnable(GL_TEXTURE_2D);
-		glBindTexture(GL_TEXTURE_2D, texture_id);
-		glColor3f(1.0f, 1.0f, 1.0f);
-
-		glEnable(GL_LIGHTING);
-		glTexEnvf(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
-		glEnable(GL_POLYGON_OFFSET_FILL);
-		glPolygonOffset(1.0f, 1.0f);
-		glBegin(GL_TRIANGLES);
-
-
-		for (Triangulo *t = triangulos; t != NULL; t = t->sig)
-		{
-			Vertice *a = buscarVertice(grafo_global, t->v1);
-			Vertice *b = buscarVertice(grafo_global, t->v2);
-			Vertice *c = buscarVertice(grafo_global, t->v3);
-			if(a == NULL || b == NULL || c == NULL) continue;
-
-			float n[3];
-			calcularNormal(a, b, c, n);
-			glNormal3f(n[0], n[1], n[2]);
-
-			glTexCoord2f(a->u, a->v); glVertex3f(a->x, a->y, a->z);
-			glTexCoord2f(b->u, b->v); glVertex3f(b->x, b->y, b->z);
-			glTexCoord2f(c->u, c->v); glVertex3f(c->x, c->y, c->z);
-		}
-		glEnd();
-		glDisable(GL_TEXTURE_2D);
-		glDisable(GL_POLYGON_OFFSET_FILL);
-		float cx, cy, cz, hx, hy;
-		if(medidasOjo(-1, &cx, &cy, &cz, &hx, &hy)) dibujarOjo(cx, cy, cz, hx, hy);
-		if(medidasOjo( 1, &cx, &cy, &cz, &hx, &hy)) dibujarOjo(cx, cy, cz, hx, hy);
-		glDisable(GL_LIGHTING);
-	glPopMatrix();
-
-	glutSwapBuffers();
-}
-
-void init()
-{
-	GLfloat luz_amb[] = {0.30f, 0.30f, 0.30f, 1.0f};
-	GLfloat luz_dif[] = {0.80f, 0.80f, 0.80f, 1.0f};
-	GLfloat luz_esp[] = {1.0f, 1.0f, 1.0f, 1.0f};
-	GLfloat mat_esp[] = {0.3f, 0.3f, 0.3f, 1.0f};
-
-	glEnable(GL_LIGHT0);
-	glLightfv(GL_LIGHT0, GL_AMBIENT,  luz_amb);
-	glLightfv(GL_LIGHT0, GL_DIFFUSE,  luz_dif);
-	glLightfv(GL_LIGHT0, GL_SPECULAR, luz_esp);
-	glEnable(GL_COLOR_MATERIAL);            // para que glColor3f(1,1,1) sea el material
-	glColorMaterial(GL_FRONT_AND_BACK, GL_AMBIENT_AND_DIFFUSE);
-	glMaterialfv(GL_FRONT_AND_BACK, GL_SPECULAR, mat_esp);
-	glMaterialf(GL_FRONT_AND_BACK, GL_SHININESS, 30.0f);
-	glShadeModel(GL_SMOOTH);
-}*/
-
-/*void cargar_textura(void)
-{
-	// 1) fondo: piel palida de villano
-	for(int i = 0; i < TEX_HEIGHT; i++)
-	{
-		for(int j = 0; j < TEX_WIDTH; j++)
-		{
-			imagen[i][j][0] = 230;
-			imagen[i][j][1] = 204;
-			imagen[i][j][2] = 153;
-		}
-	}
-
-	// 2) cada triangulo se pinta con el color de su area (ceja, boca, piel)
-	for(Triangulo *t = triangulos; t != NULL; t = t->sig)
-	{
-		pintarTrianguloTextura(tex_u[t->v1], tex_v[t->v1],
-		                       tex_u[t->v2], tex_v[t->v2],
-		                       tex_u[t->v3], tex_v[t->v3],
-		                       t->rgb[0], t->rgb[1], t->rgb[2]);
-	}
-
-	glGenTextures(1, &texture_id);
-	glBindTexture(GL_TEXTURE_2D, texture_id);
-
-	//Parámetros de textura y filtrado
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-
-	//Cargar los bytes
-	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, TEX_WIDTH, TEX_HEIGHT, 0,
-		GL_RGB, GL_UNSIGNED_BYTE, imagen);
-}*/
-
-
-
 void guardarCoordsTextura()
 {
 
@@ -565,221 +444,264 @@ void guardarCoordsTextura()
 	}
 }
 
-/*void reshape(int width, int height)
-{
-	glViewport(0, 0, (GLsizei)width, (GLsizei)height);
-    glMatrixMode(GL_PROJECTION);
-    glLoadIdentity();
-    float aspect = (float)width / (float)height;
+void inicializarCola(ColaMovimientos *c) {
+    c->frente = NULL;
+    c->final = NULL;
+    c->cantidad = 0;
+}
 
-    if (Projection == 1) 
-    {
-		gluPerspective(45.0f, aspect, 1.0f, 20.0f);
-    } 
-    else if (Projection == 2) 
-    {
-		glOrtho(-3.0 * aspect, 3.0 * aspect, -3.0, 3.0, 1.0, 20.0f);
-    } 
-    else if (Projection == 3) 
-    {
-		glFrustum(-1.0 * aspect, 1.0 * aspect, -1.0, 1.0, 2.0, 20.0f);
+void encolarMovimiento(ColaMovimientos *c, int posA, int posB) {
+    MovimientoVaso *nuevo = (MovimientoVaso *)malloc(sizeof(MovimientoVaso));
+    nuevo->posA = posA;
+    nuevo->posB = posB;
+    nuevo->sig = NULL;
+
+    if (c->final == NULL) {
+        c->frente = nuevo;
+        c->final = nuevo;
+    } else {
+        c->final->sig = nuevo;
+        c->final = nuevo;
+    }
+    c->cantidad++;
+}
+
+int desencolarMovimiento(ColaMovimientos *c, int *posA, int *posB) {
+    if (c->frente == NULL) return 0;
+
+    MovimientoVaso *temp = c->frente;
+    *posA = temp->posA;
+    *posB = temp->posB;
+
+    c->frente = temp->sig;
+    if (c->frente == NULL) c->final = NULL;
+
+    free(temp);
+    c->cantidad--;
+    return 1;
+}
+
+void generarMezclaAleatoria(ColaMovimientos *c, int numIntercambios) {
+    int ultimoA = -1, ultimoB = -1;
+    for (int i = 0; i < numIntercambios; i++) {
+        int a = GetRandomValue(0, 2);
+        int b = GetRandomValue(0, 2);
+        while (b == a || (a == ultimoA && b == ultimoB) || (a == ultimoB && b == ultimoA)) {
+            a = GetRandomValue(0, 2);
+            b = GetRandomValue(0, 2);
+        }
+        encolarMovimiento(c, a, b);
+        ultimoA = a;
+        ultimoB = b;
+    }
+}
+
+void actualizarJuegoVasos(Camera3D *camara) {
+    float dt = GetFrameTime();
+
+    // 1. ESTADO MOSTRAR: enseña dónde está la pelota al inicio de la ronda
+    if (estadoJuego == ESTADO_MOSTRAR) {
+        vasoElegido = vasoConPelota;
+        temporizadorEstado += dt;
+        if (temporizadorEstado >= 1.2f) {
+            vasoElegido = -1; // Baja el vaso
+            if (elevacionVaso[vasoConPelota] < 0.02f) {
+                temporizadorEstado = 0.0f;
+                generarMezclaAleatoria(&colaMezcla, 6); // Encola 6 intercambios
+                estadoJuego = ESTADO_MEZCLAR;
+            }
+        }
+    }
+    // 2. ESTADO MEZCLAR: desencola movimientos uno por uno y los anima en arco
+    else if (estadoJuego == ESTADO_MEZCLAR) {
+        if (!movActivo) {
+            int carrilA, carrilB;
+            if (desencolarMovimiento(&colaMezcla, &carrilA, &carrilB)) {
+                // Buscar qué vaso físico está actualmente en carrilA y carrilB
+                for (int i = 0; i < 3; i++) {
+                    if (carrilDeVaso[i] == carrilA) vasoA = i;
+                    if (carrilDeVaso[i] == carrilB) vasoB = i;
+                }
+                inicioAx = xCarriles[carrilA];
+                metaAx   = xCarriles[carrilB];
+                inicioBx = xCarriles[carrilB];
+                metaBx   = xCarriles[carrilA];
+
+                // Actualizar registro de carriles
+                carrilDeVaso[vasoA] = carrilB;
+                carrilDeVaso[vasoB] = carrilA;
+
+                progresoMov = 0.0f;
+                movActivo = 1;
+            } else {
+                // Cola vacía: toca adivinar
+                estadoJuego = ESTADO_ELEGIR;
+            }
+        } else {
+            progresoMov += dt * velocidadMezcla;
+            if (progresoMov >= 1.0f) {
+                progresoMov = 1.0f;
+                movActivo = 0;
+            }
+
+            // Suavizado + arco en Z (sinf) para que los vasos rodeen sin chocar
+            float t = progresoMov * progresoMov * (3.0f - 2.0f * progresoMov);
+            float arcoZ = sinf(progresoMov * PI) * 0.35f;
+
+            posVasos[vasoA].x = inicioAx + (metaAx - inicioAx) * t;
+            posVasos[vasoA].z = vasosZ + arcoZ;
+
+            posVasos[vasoB].x = inicioBx + (metaBx - inicioBx) * t;
+            posVasos[vasoB].z = vasosZ - arcoZ;
+        }
+    }
+    // 3. ESTADO ELEGIR: raycasting con el mouse
+    else if (estadoJuego == ESTADO_ELEGIR) {
+        Ray rayoMouse = GetScreenToWorldRay(GetMousePosition(), *camara);
+        vasoHover = -1;
+
+        for (int i = 0; i < 3; i++) {
+            BoundingBox cajaVaso = {
+                (Vector3){ posVasos[i].x - 0.28f, posVasos[i].y,         posVasos[i].z - 0.28f },
+                (Vector3){ posVasos[i].x + 0.28f, posVasos[i].y + 0.55f, posVasos[i].z + 0.28f }
+            };
+
+            if (GetRayCollisionBox(rayoMouse, cajaVaso).hit) {
+                vasoHover = i;
+                if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+                    vasoElegido = i;
+                    vasoHover = -1;
+                    estadoJuego = ESTADO_REVELAR;
+                    temporizadorEstado = 0.0f;
+
+                    // Reacción facial del villano según si acertaste o fallaste
+                    if (i == vasoConPelota) {
+                        cambiarExpresionRaylib("assets/vertices_triste.csv");
+                    } else {
+                        cambiarExpresionRaylib("assets/vertices_feliz.csv");
+                    }
+                }
+            }
+        }
+    }
+    // 4. ESTADO REVELAR: muestra el resultado 1.5s y reinicia otra ronda (o con tecla R)
+    else if (estadoJuego == ESTADO_REVELAR) {
+        temporizadorEstado += dt;
+        if (temporizadorEstado >= 1.8f) {
+            vasoElegido = -1;
+            temporizadorEstado = 0.0f;
+            cambiarExpresionRaylib("assets/vertices_default.csv");
+            estadoJuego = ESTADO_MOSTRAR;
+        }
     }
 
-	glMatrixMode(GL_MODELVIEW);
-	glLoadIdentity();
-	gluLookAt(  0.0f, 0.0f, 5.0f,   //donde esta la camara
-	            0.0f, 0.0f, 0.0f,   //hacia donde mira
-	            0.0f, 1.0f, 0.0f);	//cual es su eje y
-}*/
-
-Vertice *buscarVertice(Vertice *grafo, int id)
-{
-	while(grafo != NULL && grafo->id != id)
-		grafo = grafo->sig;
-	return grafo;
+    // Suavizado continuo de elevación para los 3 vasos
+    for (int i = 0; i < 3; i++) {
+        float metaY = (vasoElegido == i) ? 0.65f : 0.0f;
+        elevacionVaso[i] += (metaY - elevacionVaso[i]) * 0.14f;
+    }
 }
 
-/*void arrows(unsigned char key, int x, int y)
+//funcion de la pantalla
+void initCamara(Camera3D *camara)
 {
-	switch(key)
-	{
-		case '0'://default
-			cambiarExpresion(nom_vertices);
-			break;
-		case '1'://feliz
-			cambiarExpresion(nom_vertices_feliz);
-			break;
-		case '2'://enojado
-			cambiarExpresion(nom_vertices_enojado);
-			break;
-		case '3'://triste
-			cambiarExpresion(nom_vertices_triste);
-			break;
-		case '4':
-			villano = !villano;
-			limpiarTriangulo(&triangulos);
-			leerArchivoTriangulos(&triangulos, nom_triangulos);
-			cargar_textura();
-			break;
-		case '7'://Perspective
-			Projection = 1;
-			reshape(glutGet(GLUT_WINDOW_WIDTH), glutGet(GLUT_WINDOW_HEIGHT));
-			break;
-		case '8'://Ortho
-			Projection = 2;
-			reshape(glutGet(GLUT_WINDOW_WIDTH), glutGet(GLUT_WINDOW_HEIGHT));
-			break;
-		case '9'://frustrum
-			Projection = 3;
-			reshape(glutGet(GLUT_WINDOW_WIDTH), glutGet(GLUT_WINDOW_HEIGHT));
-			break;
-		case 'E':
-		case 'e'://mostrar o no los vertices o triangulos
-			if(modo_dibujo == 2)
-				modo_dibujo++;
-			else if(modo_dibujo == 1)
-				modo_dibujo++;
-			else modo_dibujo = 1;
-			break;
-		case 'q':
-		case 'Q'://exit
-		case 27:
-			limpiarGrafo(&grafo_global);
-			exit(0);
-			break;
-		case 'w':
-		case 'W':
-			rot_x -= 5;
-			break;
-		case 'a':
-		case 'A':
-			rot_y -= 5;
-			break;
-		case 's':
-		case 'S':
-			rot_x += 5;
-			break;
-		case 'd':
-		case 'D':
-			rot_y += 5;
-			break;
-		case 'x':
-		case 'X':
-			rot_z -= 5;
-			break;
-		case 'c':
-		case 'C':
-			rot_z += 5;
-			break;
-		case 'n':
-		case 'N':
-			trans_z += 0.2f;
-			break;
-		case 'm':
-		case 'M':
-			trans_z -= 0.2f;
-			break;
-		case '+':
-			escala += 0.1f;
-			break;
-		case '-':
-			if (escala > 0.1f) escala -= 0.1f;
-			break;
-		case 'g': 
-		case 'G':
-			normalizar = !normalizar;
-			if(normalizar) glEnable(GL_NORMALIZE); else glDisable(GL_NORMALIZE);
-			printf("Normalizacion: %s\n", normalizar ? "activada" : "desactivada");
-			break;
-		case 'r':
-		case 'R'://reset
-			escala = 1.0f;
-			trans_x = 0.0f;
-			trans_y = 0.0f;
-			trans_z = 0.0f;
-			rot_x = 0.0f;
-			rot_y = 0.0f;
-			rot_z = 0.0f;
-			break;
-	}
-	glutPostRedisplay();
-}
-void teclasEspeciales(int key, int x, int y)
-{
-	switch (key) {
-		case GLUT_KEY_UP:    
-			trans_y += 0.2f; 
-			break;
-		case GLUT_KEY_DOWN:  
-			trans_y -= 0.2f; 
-			break;
-		case GLUT_KEY_LEFT:  
-			trans_x -= 0.2f; 
-			break;
-		case GLUT_KEY_RIGHT: 
-			trans_x += 0.2f; 
-			break;
-	}
-	glutPostRedisplay();
-}*/
-
-int medidasOjo(int lado, float *cx, float *cy, float *cz, float *hx, float *hy)
-{
-	float minx = 1000.0f, maxx = -1000.0f;
-	float miny = 1000.0f, maxy = -1000.0f;
-	float sz = 0.0f;
-	int n = 0;
-
-	for(Vertice *p = grafo_global; p != NULL; p = p->sig)
-	{
-		if(strstr(p->area, "ojo") == NULL) continue;
-
-		// separamos un ojo del otro por el signo de x
-		if(lado < 0 && p->x >= 0.0f) continue;
-		if(lado > 0 && p->x <= 0.0f) continue;
-
-		if(p->x < minx) minx = p->x;
-		if(p->x > maxx) maxx = p->x;
-		if(p->y < miny) miny = p->y;
-		if(p->y > maxy) maxy = p->y;
-		sz += p->z;
-		n++;
-	}
-	if(n == 0) return 0;
-
-	*cx = (minx + maxx) / 2.0f;
-	*cy = (miny + maxy) / 2.0f;
-	*cz = sz / n;
-	*hx = (maxx - minx) / 2.0f;   // medio ancho del hueco
-	*hy = (maxy - miny) / 2.0f;   // medio alto del hueco
-	return 1;
+	camara->position = (Vector3){ 0.0f, trans_y, 0.0f }; // Ubicacion de la camara
+    camara->target = (Vector3){ 0.0f, 0.0f, 1.0f };    // Punto al que miras
+    camara->up = (Vector3){ 0.0f, 1.0f, 0.0f };        // Hacia donde es "arriba"
+    camara->fovy = 45.0f;                              // Angulo de vision
+    camara->projection = CAMERA_PERSPECTIVE;           // Vista 3D con profundidad
 }
 
-void dibujarOjo(float cx, float cy, float cz,  float hx, float hy)
+void init(Camera3D *camara)
 {
-	float prof = hx * 0.5f;          // que tan "hondo" es el globo ocular
-    float zFrente = cz + prof * 0.1f; // frente de la esclera, casi al ras de la piel
+	leerArchivoVertices(&grafo_global, nom_vertices);
+	leerArchivoAristas(&grafo_global, nom_aristas);
+	guardarCoordsTextura();
+	leerArchivoTriangulos(&triangulos, nom_triangulos);
+	cargarTexturaRaylib();
+	modo_dibujo = 2;
 
-    Color colorEsclera = (Color){ 242, 242, 230, 255 };
-    Color colorIris    = (Color){  54,  46,  28, 255 };
+	inicializarCola(&colaMezcla);
+}
 
-    // esclera: esfera aplastada que cubre el hueco completo (con 10% de margen)
-    rlPushMatrix();
-        rlTranslatef(cx, cy, zFrente - prof);
-        rlScalef(hx * 1.1f, hy * 1.1f, prof);
-        DrawSphereEx((Vector3){0,0,0}, 1.0f, 24, 24, colorEsclera);
-    rlPopMatrix();
+void display(Camera3D *camara){
+	BeginDrawing();
+        ClearBackground((Color){ 18, 16, 24, 255 });
 
-    // iris: esfera normal (redonda) que asoma un poco
-    float ri = hy * 0.85f;
-    rlPushMatrix();
-        rlTranslatef(cx, cy, zFrente - ri * 0.7f);
-        DrawSphere((Vector3){ 0.0f, 0.0f, 0.0f }, ri, colorIris);
+        BeginMode3D(*camara);
+            DrawPlane((Vector3){ 0.0f, -2.0f, 7.0f }, (Vector2){ 16.0f, 16.0f }, DARKBROWN);
+            DrawCube((Vector3){ 0.0f, -1.3f, 3.3f }, 4.5f, 1.6f, 2.2f, BROWN);
+            dibujarRostro();
 
-        // pupila
-        rlTranslatef(0.0f, 0.0f, ri * 0.8f);
-        DrawSphere((Vector3){ 0.0f, 0.0f, 0.0f }, ri * 0.4f, BLACK);
-    rlPopMatrix();
+            // 1. La pelota dorada escondida debajo del vaso elegido
+            Vector3 posPelota = { posVasos[vasoConPelota].x, mesaY + 0.12f, posVasos[vasoConPelota].z };
+            DrawSphere(posPelota, 0.12f, GOLD);
+
+            // 2. Los 3 vasos con su elevación y resaltado en amarillo al pasar el mouse
+            for (int i = 0; i < 3; i++) {
+                Vector3 posActual = { posVasos[i].x, posVasos[i].y + elevacionVaso[i], posVasos[i].z };
+                Color borde = (vasoHover == i) ? YELLOW : MAROON;
+
+                DrawCylinder(posActual, 0.20f, 0.28f, 0.55f, 24, RED);
+                DrawCylinderWires(posActual, 0.20f, 0.28f, 0.55f, 24, borde);
+            }
+        EndMode3D();
+
+        DrawFPS(10, 10);
+    EndDrawing();
+}
+
+void teclaPresionada(Camera3D *camara)
+{
+	// Distancia en Z desde la cámara (0,0,0) hasta el plano del rostro (trans_z)
+    float distanciaZ = fabsf(trans_z);
+    if (distanciaZ < 0.1f) distanciaZ = 1.0f; // Evitar 0 si trans_z es 0
+
+    // Mitad del fovy (22.5 grados a radianes) para no salir del campo de visión
+    float limiteY = distanciaZ * tanf((camara->fovy * 0.5f) * DEG2RAD);
+    float limiteX = limiteY * ((float)GetScreenWidth() / (float)GetScreenHeight());
+
+    if (IsKeyPressed(KEY_ONE)) cambiarExpresionRaylib("assets/vertices_feliz.csv");
+
+    if (IsKeyDown(KEY_UP)    && camara->target.y <= limiteY) camara->target.y += 0.03f;
+    if (IsKeyDown(KEY_DOWN)  && camara->target.y >= -limiteY) camara->target.y -= 0.03f;
+    if (IsKeyDown(KEY_RIGHT)  && camara->target.x >= -limiteX) camara->target.x -= 0.03f;
+    if (IsKeyDown(KEY_LEFT) && camara->target.x <=  limiteX) camara->target.x += 0.03f;
+}
+
+void esVasoSeleccionado(Camera3D *camara)
+{
+	Ray rayoMouse = GetScreenToWorldRay(GetMousePosition(), *camara);
+    vasoHover = -1;
+
+    for (int i = 0; i < 3; i++) {
+        BoundingBox cajaVaso = {
+            (Vector3){ posVasos[i].x - 0.28f, posVasos[i].y,         posVasos[i].z - 0.28f },
+            (Vector3){ posVasos[i].x + 0.28f, posVasos[i].y + 0.55f, posVasos[i].z + 0.28f }
+        };
+
+        RayCollision col = GetRayCollisionBox(rayoMouse, cajaVaso);
+        if (col.hit) {
+            vasoHover = i;
+            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+                vasoElegido = i;
+            }
+        }
+
+        float metaY = (vasoElegido == i) ? 0.65f : 0.0f;
+        elevacionVaso[i] += (metaY - elevacionVaso[i]) * 0.12f;
+    }
+}
+
+void imprimirTeclas()
+{
+	puts("0: Default\n1: Feliz\n2: Enojado\n3: Triste");
+	puts("Vistas:\n7: Perspective\n8: Ortho\n9: Frustum");
+	puts("Rotar:\nw/s: eje x\na/d: eje y\nx/c: eje z");
+	puts("Trasladar:\n Flechas:\n Arriba/Abajo: eje y\n Izq/Der: eje x\nn/m: eje z");
+	puts("Activar/Desactivar normalizacion: g");
+	puts("r: Reset\n+/-: Escala");
+	puts("Q/ESC: Salir");
 }
 
 void imprimirDatos()
@@ -792,76 +714,8 @@ void imprimirDatos()
 	imprimirTeclas();
 }
 
-/*void interpolar_movimiento(float *eje, float pos_base, float pos_destino, float iframe, float mframe)
-{
-	float t = (float)(contador_frame - iframe) / (mframe - iframe);
-
-	if(t < 0.0f) t = 0.0f;   // antes de empezar
-	if(t > 1.0f) t = 1.0f;   // despues de terminar: se queda en el destino
-
-	*eje = pos_base + ((pos_destino - pos_base) * sqrtf(t));
-}*/
-
-// prepara la transicion hacia el CSV de otra expresion
-void iniciarTransicion(char nombre_vertices[])
-{
-	// 1) leemos el CSV destino en una lista temporal
-	Vertice *destino = NULL;
-	leerArchivoVertices(&destino, nombre_vertices);
-
-	// 2) base = posicion actual, destino = la del CSV (se busca por id)
-	for(Vertice *p = grafo_global; p != NULL; p = p->sig)
-	{
-		Vertice *d = buscarVertice(destino, p->id);
-
-		p->bx = p->x;  p->by = p->y;  p->bz = p->z;
-
-		if(d != NULL){
-			p->dx = d->x;  p->dy = d->y;  p->dz = d->z;
-		}else{                       // si no existe, se queda donde esta
-			p->dx = p->x;  p->dy = p->y;  p->dz = p->z;
-		}
-	}
-	limpiarGrafo(&destino);          // ya no hace falta la lista temporal
-
-	contador_frame = 0;
-}
-
-// se llama cada ~16 ms con glutTimerFunc
-/*void actualizarAnimacion(int valor)
-{
-	contador_frame++;
-
-	for(Vertice *p = grafo_global; p != NULL; p = p->sig)
-	{
-		interpolar_movimiento(&(p->x), p->bx, p->dx, 0, FRAMES_ANIM);
-		interpolar_movimiento(&(p->y), p->by, p->dy, 0, FRAMES_ANIM);
-		interpolar_movimiento(&(p->z), p->bz, p->dz, 0, FRAMES_ANIM);
-	}
-
-	glutPostRedisplay();
-
-	if(contador_frame < FRAMES_ANIM)
-		glutTimerFunc(16, actualizarAnimacion, 0);
-	else{
-		animando = 0;
-		imprimirDatos();
-	}
-}
-
-// lo que llaman las teclas 0 a 3
-void cambiarExpresion(char nombre_vertices[])
-{
-	iniciarTransicion(nombre_vertices);
-
-	if(!animando){                   // evita dos timers corriendo a la vez
-		animando = 1;
-		glutTimerFunc(16, actualizarAnimacion, 0);
-	}
-}*/
-
 Texture2D texturaRostro = { 0 };
-void cargar_textura_raylib(void) {
+void cargarTexturaRaylib(void) {
     // Limpiar lienzo en memoria con color base de piel
     unsigned char baseR = villano ? 185 : 230;
     unsigned char baseG = villano ? 135 : 204;
@@ -906,7 +760,8 @@ void cargar_textura_raylib(void) {
     }
 }
 
-void dibujarRostro(void) {
+void dibujarRostro() {
+	rlDrawRenderBatchActive();
     rlPushMatrix();
         rlTranslatef(trans_x, trans_y, trans_z);
         rlRotatef(rot_x, 1.0f, 0.0f, 0.0f);
@@ -927,8 +782,8 @@ void dibujarRostro(void) {
         }
 
         rlDisableBackfaceCulling();
-        rlSetTexture(texturaRostro.id);
         rlBegin(RL_TRIANGLES);
+        rlSetTexture(texturaRostro.id);
 
         for (Triangulo *t = triangulos; t != NULL; t = t->sig) {
             Vertice *a = buscarVertice(grafo_global, t->v1);
@@ -949,6 +804,7 @@ void dibujarRostro(void) {
             rlTexCoord2f(c->u, c->v); rlVertex3f(c->x, c->y, c->z);
         }
 
+        rlSetTexture(0);
         rlEnd();
         rlSetTexture(0);
         rlEnableBackfaceCulling();
@@ -959,11 +815,95 @@ void dibujarRostro(void) {
     rlPopMatrix();
 }
 
+void dibujarOjo(float cx, float cy, float cz, float hx, float hy)
+{
+	float prof = hx * 0.5f;          // que tan "hondo" es el globo ocular
+    float zFrente = cz + prof * 0.1f; // frente de la esclera, casi al ras de la piel
+
+    Color colorEsclera = (Color){ 242, 242, 230, 255 };
+    Color colorIris    = (Color){  54,  46,  28, 255 };
+
+    // esclera: esfera aplastada que cubre el hueco completo (con 10% de margen)
+    rlPushMatrix();
+        rlTranslatef(cx, cy, zFrente - prof);
+        rlScalef(hx * 1.1f, hy * 1.1f, prof);
+        DrawSphereEx((Vector3){0,0,0}, 1.0f, 24, 24, colorEsclera);
+    rlPopMatrix();
+
+    // iris: esfera normal (redonda) que asoma un poco
+    float ri = hy * 0.85f;
+    rlPushMatrix();
+        rlTranslatef(cx, cy, zFrente - ri * 0.7f);
+        DrawSphere((Vector3){ 0.0f, 0.0f, 0.0f }, ri, colorIris);
+
+        // pupila
+        rlTranslatef(0.0f, 0.0f, ri * 0.8f);
+        DrawSphere((Vector3){ 0.0f, 0.0f, 0.0f }, ri * 0.4f, BLACK);
+    rlPopMatrix();
+}
+
+int medidasOjo(int lado, float *cx, float *cy, float *cz, float *hx, float *hy)
+{
+	float minx = 1000.0f, maxx = -1000.0f;
+	float miny = 1000.0f, maxy = -1000.0f;
+	float sz = 0.0f;
+	int n = 0;
+
+	for(Vertice *p = grafo_global; p != NULL; p = p->sig)
+	{
+		if(strstr(p->area, "ojo") == NULL) continue;
+
+		// separamos un ojo del otro por el signo de x
+		if(lado < 0 && p->x >= 0.0f) continue;
+		if(lado > 0 && p->x <= 0.0f) continue;
+
+		if(p->x < minx) minx = p->x;
+		if(p->x > maxx) maxx = p->x;
+		if(p->y < miny) miny = p->y;
+		if(p->y > maxy) maxy = p->y;
+		sz += p->z;
+		n++;
+	}
+	if(n == 0) return 0;
+
+	*cx = (minx + maxx) / 2.0f;
+	*cy = (miny + maxy) / 2.0f;
+	*cz = sz / n;
+	*hx = (maxx - minx) / 2.0f;   // medio ancho del hueco
+	*hy = (maxy - miny) / 2.0f;   // medio alto del hueco
+	return 1;
+}
+
 void interpolar_movimiento(float *eje, float pos_base, float pos_destino, float iframe, float mframe) {
     float t = (float)(contador_frame - iframe) / (mframe - iframe);
     if (t < 0.0f) t = 0.0f;
     if (t > 1.0f) t = 1.0f;
     *eje = pos_base + ((pos_destino - pos_base) * sqrtf(t));
+}
+
+// prepara la transicion hacia el CSV de otra expresion
+void iniciarTransicion(char nombre_vertices[])
+{
+	// 1) leemos el CSV destino en una lista temporal
+	Vertice *destino = NULL;
+	leerArchivoVertices(&destino, nombre_vertices);
+
+	// 2) base = posicion actual, destino = la del CSV (se busca por id)
+	for(Vertice *p = grafo_global; p != NULL; p = p->sig)
+	{
+		Vertice *d = buscarVertice(destino, p->id);
+
+		p->bx = p->x;  p->by = p->y;  p->bz = p->z;
+
+		if(d != NULL){
+			p->dx = d->x;  p->dy = d->y;  p->dz = d->z;
+		}else{                       // si no existe, se queda donde esta
+			p->dx = p->x;  p->dy = p->y;  p->dz = p->z;
+		}
+	}
+	limpiarGrafo(&destino);          // ya no hace falta la lista temporal
+
+	contador_frame = 0;
 }
 
 void actualizarAnimacionRaylib(void) {
