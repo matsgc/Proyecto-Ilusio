@@ -33,7 +33,9 @@ static int contador_frame = 0;
 static int animando = 0;
 
 //Estructuras para los grafos
+struct Vertice;
 struct Arista;
+struct Triangulo;
 
 //nodos
 typedef struct Vertice
