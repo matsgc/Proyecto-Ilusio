@@ -1,4 +1,3 @@
-//este es el .h
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -29,12 +28,20 @@ typedef struct Arista Arista;
 typedef struct Triangulo Triangulo;
 typedef struct MovimientoVaso MovimientoVaso;
 typedef struct ColaMovimientos ColaMovimientos;
+typedef struct Proyectil Proyectil;
+typedef struct NodoPila NodoPila;
+typedef struct PilaHistorial PilaHistorial;
 
 // Estados del turno
-#define ESTADO_MOSTRAR  0 // Levanta el vaso al inicio para enseñar dónde está la bola
-#define ESTADO_MEZCLAR  1 // Ejecutando los intercambios de la Cola (FIFO)
-#define ESTADO_ELEGIR   2 // Esperando el clic del jugador
-#define ESTADO_REVELAR  3 // Mostrando el resultado tras el clic
+#define ESTADO_MOSTRAR    0 // Levanta el vaso al inicio para enseñar dónde está la bola
+#define ESTADO_MEZCLAR    1 // Ejecutando los intercambios de la Cola (FIFO)
+#define ESTADO_ELEGIR     2 // Esperando el clic del jugador
+#define ESTADO_REVELAR    3 // Mostrando el resultado tras el clic
+#define ESTADO_PAUSA      4
+#define ESTADO_VICTORIA   5
+#define ESTADO_DERROTA    6
+#define ESTADO_MENU       7
+#define ESTADO_CINEMATICA 8
 
 // Variables globales compartidas (definidas en matslib.c)
 extern Vertice *grafo_global;
@@ -68,19 +75,31 @@ int desencolarMovimiento(ColaMovimientos *c, int *posA, int *posB);
 void generarMezclaAleatoria(ColaMovimientos *c, int numIntercambios);
 void actualizarJuegoVasos(Camera3D *camara);
 
+void inicializarPila(PilaHistorial *p);
+void apilarJugada(PilaHistorial *p, int ronda, int vasoElegido, bool acerto);
+void limpiarPila(PilaHistorial *p);
+
 void initCamara(Camera3D *camara);
 void init(Camera3D *camara);
 void display(Camera3D *camara);
 void teclaPresionada(Camera3D *camara);
 void esVasoSeleccionado(Camera3D *camara);
+void reiniciarPartida(void);
+void dibujarHUD(void);
 void imprimirTeclas();
 void imprimirDatos();
+
+void lanzarProyectil(Vector3 origen, Vector3 destino, float velocidad, int esDeJugador);
+void actualizarProyectiles(void);
+void dibujarProyectiles(void);
 
 // Funciones adaptadas a raylib + rlgl
 void cargarTexturaRaylib(void);
 void dibujarRostro();
 void dibujarOjo(float cx, float cy, float cz, float hx, float hy);
 int medidasOjo(int lado, float *cx, float *cy, float *cz, float *hx, float *hy);
+void dibujarIlusionistaCuerpoYSombrero(void);
+void dibujarProtagonistaManos(void);
 
 void interpolar_movimiento(float *eje, float pos_base, float pos_destino, float iframe, float mframe);
 void iniciarTransicion(char nombre_vertices[]);
@@ -90,3 +109,4 @@ void cambiarExpresionRaylib(char nombre_vertices[]);
 void limpiarGrafo(Vertice **grafo);
 void limpiarArista(Arista **ls);
 void limpiarTriangulo(Triangulo **triangulos);
+void limpiarMemoria();

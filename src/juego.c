@@ -4,7 +4,6 @@
 #include <math.h>
 #include <raylib.h>
 #include <rlgl.h>
-#include <time.h>
 #include "matslib.h"
 
 int main(int argc, char const *argv[])
@@ -13,7 +12,7 @@ int main(int argc, char const *argv[])
 
     int monitor = GetCurrentMonitor();
     SetWindowSize(GetMonitorWidth(monitor)/2, GetMonitorHeight(monitor)/2);
-    SetTargetFPS(120);
+    SetTargetFPS(60);
 
     //Inicializar la camara 3D
     Camera3D camara;
@@ -26,13 +25,13 @@ int main(int argc, char const *argv[])
         actualizarAnimacionRaylib();
         teclaPresionada(&camara);
         actualizarJuegoVasos(&camara);
+        actualizarProyectiles();
 
         display(&camara);
     }
 
+    
+    limpiarMemoria();
     CloseWindow();
-    UnloadTexture(texturaRostro);
-    limpiarGrafo(&grafo_global);
-    limpiarTriangulo(&triangulos);
     return 0;
 }

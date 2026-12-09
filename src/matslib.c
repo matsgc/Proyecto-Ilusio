@@ -39,13 +39,34 @@ typedef struct ColaMovimientos {
     int cantidad;
 } ColaMovimientos;
 
+typedef struct Proyectil {
+    Vector3 pos;
+    Vector3 vel;
+    float radio;
+    int esDeJugador; // 1 = ataque tuyo al villano, 0 = ataque del villano hacia ti
+    struct Proyectil *sig;
+} Proyectil;
+
+typedef struct NodoPila {
+    int ronda;
+    int vasoElegido;
+    bool acerto;
+    struct NodoPila *sig;
+} NodoPila;
+
+typedef struct PilaHistorial{
+    NodoPila *tope;
+    int total;
+} PilaHistorial;
 
 int texture_id;
 float tex_u[256], tex_v[256];
 unsigned char imagen[TEX_HEIGHT][TEX_WIDTH][3];
 
+float tiempoCinematica = 0.0f;
 int contador_frame = 0;
 int animando = 0;
+PilaHistorial pilaHistorial = { NULL, 0 };
 
 float rot_x = 0.0f;
 float rot_y = 180.0f;
@@ -58,27 +79,27 @@ Triangulo *triangulos = NULL;
 float escala = 1.0f;
 float trans_x = 0.0f;
 float trans_y = 0.85f;
-float trans_z = 3.3f;
+float trans_z = 3.7f;
 int modo_dibujo = 1;
 
 int Projection = 3;
 int normalizar = 1;
-int villano = 1; //0 = normal; 1 = villano
+int villano = 0; //0 = normal; 1 = villano
 
 float mesaY = -0.5f;
-float vasosZ = 2.6f;
+float vasosZ = 2.3f;
 int vasoConPelota = 1;
 int vasoHover = -1;
 int vasoElegido = -1;
 float elevacionVaso[3] = { 0.0f, 0.0f, 0.0f };
 
 Vector3 posVasos[3] = {
-    { -1.1f, -0.5f, 2.6f },
-    {  0.0f, -0.5f, 2.6f },
-    {  1.1f, -0.5f, 2.6f }
+    { -1.1f, -0.5f, 2.3f },
+    {  0.0f, -0.5f, 2.3f },
+    {  1.1f, -0.5f, 2.3f }
 };
 
-int estadoJuego = ESTADO_MOSTRAR;
+int estadoJuego = ESTADO_MENU;
 ColaMovimientos colaMezcla = { NULL, NULL, 0 };
 
 // Mapeo: puestoVaso[0] dice en qué carril X (-1.1, 0.0, 1.1) está el vaso 0
@@ -91,8 +112,25 @@ static int vasoA = -1, vasoB = -1;
 static float inicioAx = 0.0f, metaAx = 0.0f;
 static float inicioBx = 0.0f, metaBx = 0.0f;
 static float progresoMov = 0.0f;
-static float velocidadMezcla = 3.2f; // Más alto = mezcla más rápida
+static float velocidadMezcla = 4.2f; // Más alto = mezcla más rápida
 static float temporizadorEstado = 0.0f;
+
+int balanceCombate = 50;
+int rondaActual = 1;
+int rachaAciertos = 0;
+static int estadoAnteriorPausa = ESTADO_MOSTRAR;
+static int numMovsRonda = 6;
+
+Proyectil *listaProyectiles = NULL;
+float retrocesoVillanoZ = 0.0f;
+float temblorCamara = 0.0f;
+
+Texture2D texMadera;
+Texture2D texLadrillos;
+
+Model modeloMesa;
+Model modeloPiso;
+Model modeloPared;
 
 void leerArchivoVertices(Vertice **grafo, char nombre_archivo[])
 {
@@ -484,12 +522,11 @@ int desencolarMovimiento(ColaMovimientos *c, int *posA, int *posB) {
 void generarMezclaAleatoria(ColaMovimientos *c, int numIntercambios) {
     int ultimoA = -1, ultimoB = -1;
     for (int i = 0; i < numIntercambios; i++) {
-        int a = GetRandomValue(0, 2);
-        int b = GetRandomValue(0, 2);
-        while (b == a || (a == ultimoA && b == ultimoB) || (a == ultimoB && b == ultimoA)) {
+    	int a,b;
+        do{
             a = GetRandomValue(0, 2);
             b = GetRandomValue(0, 2);
-        }
+        }while(b == a || (a == ultimoA && b == ultimoB) || (a == ultimoB && b == ultimoA));
         encolarMovimiento(c, a, b);
         ultimoA = a;
         ultimoB = b;
@@ -497,27 +534,34 @@ void generarMezclaAleatoria(ColaMovimientos *c, int numIntercambios) {
 }
 
 void actualizarJuegoVasos(Camera3D *camara) {
+    
+    if (estadoJuego == ESTADO_PAUSA) return;
+
+    if (estadoJuego == ESTADO_VICTORIA || estadoJuego == ESTADO_DERROTA) {
+        if (IsKeyPressed(KEY_R)) reiniciarPartida();
+        return;
+    }
+
     float dt = GetFrameTime();
 
-    // 1. ESTADO MOSTRAR: enseña dónde está la pelota al inicio de la ronda
+    // 1. ESTADO MOSTRAR
     if (estadoJuego == ESTADO_MOSTRAR) {
         vasoElegido = vasoConPelota;
         temporizadorEstado += dt;
         if (temporizadorEstado >= 1.2f) {
-            vasoElegido = -1; // Baja el vaso
+            vasoElegido = -1;
             if (elevacionVaso[vasoConPelota] < 0.02f) {
                 temporizadorEstado = 0.0f;
-                generarMezclaAleatoria(&colaMezcla, 6); // Encola 6 intercambios
+                generarMezclaAleatoria(&colaMezcla, numMovsRonda);
                 estadoJuego = ESTADO_MEZCLAR;
             }
         }
     }
-    // 2. ESTADO MEZCLAR: desencola movimientos uno por uno y los anima en arco
+    // 2. ESTADO MEZCLAR
     else if (estadoJuego == ESTADO_MEZCLAR) {
         if (!movActivo) {
             int carrilA, carrilB;
             if (desencolarMovimiento(&colaMezcla, &carrilA, &carrilB)) {
-                // Buscar qué vaso físico está actualmente en carrilA y carrilB
                 for (int i = 0; i < 3; i++) {
                     if (carrilDeVaso[i] == carrilA) vasoA = i;
                     if (carrilDeVaso[i] == carrilB) vasoB = i;
@@ -527,14 +571,12 @@ void actualizarJuegoVasos(Camera3D *camara) {
                 inicioBx = xCarriles[carrilB];
                 metaBx   = xCarriles[carrilA];
 
-                // Actualizar registro de carriles
                 carrilDeVaso[vasoA] = carrilB;
                 carrilDeVaso[vasoB] = carrilA;
 
                 progresoMov = 0.0f;
                 movActivo = 1;
             } else {
-                // Cola vacía: toca adivinar
                 estadoJuego = ESTADO_ELEGIR;
             }
         } else {
@@ -544,7 +586,6 @@ void actualizarJuegoVasos(Camera3D *camara) {
                 movActivo = 0;
             }
 
-            // Suavizado + arco en Z (sinf) para que los vasos rodeen sin chocar
             float t = progresoMov * progresoMov * (3.0f - 2.0f * progresoMov);
             float arcoZ = sinf(progresoMov * PI) * 0.35f;
 
@@ -555,7 +596,7 @@ void actualizarJuegoVasos(Camera3D *camara) {
             posVasos[vasoB].z = vasosZ - arcoZ;
         }
     }
-    // 3. ESTADO ELEGIR: raycasting con el mouse
+    // 3. ESTADO ELEGIR
     else if (estadoJuego == ESTADO_ELEGIR) {
         Ray rayoMouse = GetScreenToWorldRay(GetMousePosition(), *camara);
         vasoHover = -1;
@@ -574,32 +615,184 @@ void actualizarJuegoVasos(Camera3D *camara) {
                     estadoJuego = ESTADO_REVELAR;
                     temporizadorEstado = 0.0f;
 
-                    // Reacción facial del villano según si acertaste o fallaste
-                    if (i == vasoConPelota) {
-                        cambiarExpresionRaylib("assets/vertices_triste.csv");
+                    bool acerto = (i == vasoConPelota);
+                    apilarJugada(&pilaHistorial, rondaActual, vasoElegido, acerto);
+
+                    if (acerto) {
+                        // ACIERTO: avanza barra del jugador y sube dificultad
+                        balanceCombate += 17;
+                        if (balanceCombate > 100) balanceCombate = 100;
+                        rachaAciertos++;
+                        velocidadMezcla += 0.45f;
+                        numMovsRonda += 2;
+
+                        lanzarProyectil(
+                            (Vector3){ posVasos[i].x, mesaY + 0.25f, posVasos[i].z },
+                            (Vector3){ 0.0f, 0.85f, 3.3f },
+                            6.5f,
+                            1
+                        );
+
+                        cambiarExpresionRaylib("assets/vertices_enojado.csv");
                     } else {
+                        // FALLO: avanza barra del villano y relaja dificultad
+                        balanceCombate -= 17;
+                        if (balanceCombate < 0) balanceCombate = 0;
+                        rachaAciertos = 0;
+                        if (velocidadMezcla > 2.6f) velocidadMezcla -= 0.3f;
+                        if (numMovsRonda > 5) numMovsRonda -= 1;
+
+                        lanzarProyectil(
+                            (Vector3){ 0.0f, 0.70f, 3.1f },
+                            (Vector3){ 0.0f, -0.05f, 0.2f },
+                            6.0f,
+                            0
+                        );
+
                         cambiarExpresionRaylib("assets/vertices_feliz.csv");
                     }
+
+                    // Si el villano va perdiendo (< 35% de su lado), activa paleta oscura
+                    if (balanceCombate >= 70 && !villano) {
+                        villano = 1;
+                        cargarTexturaRaylib();
+                    } else if (balanceCombate < 40 && villano) {
+                        villano = 0;
+                        cargarTexturaRaylib();
+                    }
+
+                    break; // Evita evaluar otro vaso en el mismo clic
                 }
             }
         }
     }
-    // 4. ESTADO REVELAR: muestra el resultado 1.5s y reinicia otra ronda (o con tecla R)
+    // 4. ESTADO REVELAR
     else if (estadoJuego == ESTADO_REVELAR) {
         temporizadorEstado += dt;
         if (temporizadorEstado >= 1.8f) {
+            if (balanceCombate >= 100) {
+                cambiarExpresionRaylib("assets/vertices_triste.csv");
+                estadoJuego = ESTADO_VICTORIA;
+                return;
+            }
+            if (balanceCombate <= 0) {
+                cambiarExpresionRaylib("assets/vertices_feliz.csv");
+                estadoJuego = ESTADO_DERROTA;
+                return;
+            }
+
+            // Preparar siguiente ronda
             vasoElegido = -1;
             temporizadorEstado = 0.0f;
+            rondaActual++;
+            vasoConPelota = GetRandomValue(0, 2);
             cambiarExpresionRaylib("assets/vertices_default.csv");
             estadoJuego = ESTADO_MOSTRAR;
         }
     }
 
-    // Suavizado continuo de elevación para los 3 vasos
+    if (estadoJuego == ESTADO_MENU) {
+	    // Rotación suave ambiental de cámara en el menú
+	    float t = (float)GetTime() * 0.4f;
+	    camara->position = (Vector3){ sinf(t) * 1.2f, 1.1f, -0.4f };
+	    camara->target   = (Vector3){ 0.0f, 0.2f, 3.2f };
+	    if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_SPACE)) {
+	        tiempoCinematica = 0.0f;
+	        estadoJuego = ESTADO_CINEMATICA;
+	    }
+	    return;
+	}
+
+	if (estadoJuego == ESTADO_CINEMATICA) {
+	    tiempoCinematica += GetFrameTime();
+	    float t = tiempoCinematica;
+	    float duracionTotal = 95.0f; // 1 minuto 35 segundos (cumple el mínimo de 90s)
+
+	    if (t < 15.0f) {
+	        // TOMA 1 (0 - 15s): Plano general alto recorriendo la habitación cerrada de ladrillos
+	        float p = t / 15.0f;
+	        camara->position = (Vector3){ -4.5f + p * 9.0f, 3.8f - p * 0.6f, 0.2f + p * 1.2f };
+	        camara->target   = (Vector3){ 0.0f, 0.2f, 3.5f };
+	    } 
+	    else if (t < 32.0f) {
+	        // TOMA 2 (15 - 32s): Travelling lateral rasante sobre la mesa mostrando los 3 vasos y la esfera
+	        float p = (t - 15.0f) / 17.0f;
+	        camara->position = (Vector3){ 2.2f - p * 4.4f, 0.15f, 1.35f };
+	        camara->target   = (Vector3){ 0.0f, -0.35f, 2.3f };
+	        elevacionVaso[1] = sinf(p * PI) * 0.45f; // Levanta el vaso central para mostrar la esfera dorada
+	    } 
+	    else if (t < 50.0f) {
+	        // TOMA 3 (32 - 50s): Acercamiento dramático al Ilusionista (cambia a expresión Enojado)
+	        float p = (t - 32.0f) / 18.0f;
+	        elevacionVaso[1] = 0.0f;
+	        camara->position = (Vector3){ sinf(p * PI) * 0.8f, 0.75f, 2.6f - p * 0.7f };
+	        camara->target   = (Vector3){ 0.0f, 0.45f, 4.2f };
+	        if (t > 33.0f && t < 33.1f) cambiarExpresionRaylib(nom_vertices_enojado);
+	    } 
+	    else if (t < 68.0f) {
+	        // TOMA 4 (50 - 68s): Plano contrapicado desde el borde de tus manos hacia el villano (cambia a Feliz/Burla)
+	        float p = (t - 50.0f) / 18.0f;
+	        camara->position = (Vector3){ -1.1f + p * 2.2f, -0.15f, 1.55f };
+	        camara->target   = (Vector3){ 0.0f, 0.35f, 4.0f };
+	        if (t > 51.0f && t < 51.1f) cambiarExpresionRaylib(nom_vertices_feliz);
+	    } 
+	    else if (t < 83.0f) {
+	        // TOMA 5 (68 - 83s): Vista cenital (aérea) girando sobre los vasos y la mesa de madera
+	        float p = (t - 68.0f) / 15.0f;
+	        float ang = p * PI;
+	        camara->position = (Vector3){ cosf(ang) * 1.8f, 2.55f, 2.3f - sinf(ang) * 1.4f };
+	        camara->target   = (Vector3){ 0.0f, -0.45f, 2.3f };
+	    } 
+	    else {
+	        // TOMA 6 (83 - 95s): Transición suave final hacia la perspectiva primera persona de juego
+	        float p = (t - 83.0f) / 12.0f;
+	        if (p > 1.0f) p = 1.0f;
+	        if (t > 83.5f && t < 83.6f) cambiarExpresionRaylib(nom_vertices); // Regresa a expresión neutral
+	        camara->position = (Vector3){ 0.0f, 1.8f - p * 0.95f, 0.8f - p * 0.55f };
+	        camara->target   = (Vector3){ 0.0f, 0.0f, 2.8f };
+	    }
+
+	    // Al completar los 95s o al presionar ESPACIO, arranca el duelo
+	    if (t >= duracionTotal || IsKeyPressed(KEY_SPACE)) {
+	        elevacionVaso[1] = 0.0f;
+	        cambiarExpresionRaylib(nom_vertices);
+	        camara->position = (Vector3){ 0.0f, 0.85f, 0.25f };
+	        camara->target   = (Vector3){ 0.0f, 0.0f, 2.8f };
+	        reiniciarPartida();
+	        estadoJuego = ESTADO_MOSTRAR;
+	    }
+	    return;
+	}
+
     for (int i = 0; i < 3; i++) {
         float metaY = (vasoElegido == i) ? 0.65f : 0.0f;
         elevacionVaso[i] += (metaY - elevacionVaso[i]) * 0.14f;
     }
+}
+
+void inicializarPila(PilaHistorial *p) {
+    p->tope = NULL;
+    p->total = 0;
+}
+
+void apilarJugada(PilaHistorial *p, int ronda, int vasoElegido, bool acerto) {
+    NodoPila *nuevo = (NodoPila *)malloc(sizeof(NodoPila));
+    if (!nuevo) return;
+    nuevo->ronda = ronda;
+    nuevo->vasoElegido = vasoElegido + 1; // 1, 2 o 3 para mostrar al usuario
+    nuevo->acerto = acerto;
+    nuevo->sig = p->tope;
+    p->tope = nuevo;
+    p->total++;
+}
+
+void limpiarPila(PilaHistorial *p) {
+    while (p->tope != NULL) {
+        NodoPila *aux = p->tope;
+        p->tope = aux->sig;
+        free(aux);
+    }
+    p->total = 0;
 }
 
 //funcion de la pantalla
@@ -614,6 +807,7 @@ void initCamara(Camera3D *camara)
 
 void init(Camera3D *camara)
 {
+	limpiarPila(&pilaHistorial);
 	leerArchivoVertices(&grafo_global, nom_vertices);
 	leerArchivoAristas(&grafo_global, nom_aristas);
 	guardarCoordsTextura();
@@ -622,16 +816,43 @@ void init(Camera3D *camara)
 	modo_dibujo = 2;
 
 	inicializarCola(&colaMezcla);
+
+	texMadera = LoadTexture("assets/madera.png");
+	texLadrillos = LoadTexture("assets/ladrillos.png");
+
+	modeloMesa = LoadModelFromMesh(GenMeshCube(4.2f, 0.2f, 1.4f));
+	modeloMesa.materials[0].maps[MATERIAL_MAP_DIFFUSE].texture = texMadera;
+
+	modeloPiso = LoadModelFromMesh(GenMeshPlane(16.0f, 16.0f, 1, 1));
+	modeloPiso.materials[0].maps[MATERIAL_MAP_DIFFUSE].texture = texMadera;
+
+	modeloPared = LoadModelFromMesh(GenMeshCube(16.0f, 8.0f, 0.3f));
+	modeloPared.materials[0].maps[MATERIAL_MAP_DIFFUSE].texture = texLadrillos;
 }
 
 void display(Camera3D *camara){
 	BeginDrawing();
         ClearBackground((Color){ 18, 16, 24, 255 });
 
+        camara->position.x = (temblorCamara > 0.0f) ? sinf(GetTime() * 60.0f) * temblorCamara * 0.15f : 0.0f;
+
         BeginMode3D(*camara);
-            DrawPlane((Vector3){ 0.0f, -2.0f, 7.0f }, (Vector2){ 16.0f, 16.0f }, DARKBROWN);
-            DrawCube((Vector3){ 0.0f, -1.3f, 3.3f }, 4.5f, 1.6f, 2.2f, BROWN);
+            //DrawPlane((Vector3){ 0.0f, -2.0f, 7.0f }, (Vector2){ 16.0f, 16.0f }, DARKBROWN);
+        	DrawModel(modeloPiso, (Vector3){ 0.0f, -2.0f, 7.0f }, 1.0f, WHITE);
+            //DrawCube((Vector3){ 0.0f, -1.3f, 3.3f }, 4.5f, 1.6f, 2.2f, BROWN);
+            DrawModel(modeloMesa, (Vector3){ 0.0f, -0.6f, 2.2f }, 1.0f, WHITE);
+
+            // Pared del fondo (detrás del villano) y detrás de ti (sin rotación)
+			DrawModel(modeloPared, (Vector3){  0.0f, 2.0f, 15.0f }, 1.0f, GRAY);
+			DrawModel(modeloPared, (Vector3){  0.0f, 2.0f, -1.0f }, 1.0f, GRAY);
+
+			// Paredes izquierda y derecha (el mismo modelo rotado 90° en Y)
+			DrawModelEx(modeloPared, (Vector3){ -8.0f, 2.0f, 7.0f }, (Vector3){ 0.0f, 1.0f, 0.0f }, 90.0f, (Vector3){ 1.0f, 1.0f, 1.0f }, GRAY);
+			DrawModelEx(modeloPared, (Vector3){  8.0f, 2.0f, 7.0f }, (Vector3){ 0.0f, 1.0f, 0.0f }, 90.0f, (Vector3){ 1.0f, 1.0f, 1.0f }, GRAY);
+            
             dibujarRostro();
+            dibujarIlusionistaCuerpoYSombrero();
+			dibujarProtagonistaManos();
 
             // 1. La pelota dorada escondida debajo del vaso elegido
             Vector3 posPelota = { posVasos[vasoConPelota].x, mesaY + 0.12f, posVasos[vasoConPelota].z };
@@ -645,8 +866,11 @@ void display(Camera3D *camara){
                 DrawCylinder(posActual, 0.20f, 0.28f, 0.55f, 24, RED);
                 DrawCylinderWires(posActual, 0.20f, 0.28f, 0.55f, 24, borde);
             }
+
+            dibujarProyectiles();
         EndMode3D();
 
+		dibujarHUD();
         DrawFPS(10, 10);
     EndDrawing();
 }
@@ -667,6 +891,20 @@ void teclaPresionada(Camera3D *camara)
     if (IsKeyDown(KEY_DOWN)  && camara->target.y >= -limiteY) camara->target.y -= 0.03f;
     if (IsKeyDown(KEY_RIGHT)  && camara->target.x >= -limiteX) camara->target.x -= 0.03f;
     if (IsKeyDown(KEY_LEFT) && camara->target.x <=  limiteX) camara->target.x += 0.03f;
+
+    // Alternar Pausa con tecla P
+    if (IsKeyPressed(KEY_P) && estadoJuego != ESTADO_VICTORIA && estadoJuego != ESTADO_DERROTA) {
+        if (estadoJuego != ESTADO_PAUSA) {
+            estadoAnteriorPausa = estadoJuego;
+            estadoJuego = ESTADO_PAUSA;
+        } else {
+            estadoJuego = estadoAnteriorPausa;
+        }
+    }
+
+    if (IsKeyPressed(KEY_ONE))   { camara->position = (Vector3){ 0.0f, 0.85f, 0.25f }; camara->target = (Vector3){ 0.0f, 0.0f, 2.8f }; } // Normal
+	if (IsKeyPressed(KEY_TWO))   { camara->position = (Vector3){ 0.0f, 2.40f, 1.10f }; camara->target = (Vector3){ 0.0f, -0.4f, 2.3f }; } // Vista aérea mesa
+	if (IsKeyPressed(KEY_THREE)) { camara->position = (Vector3){ 0.90f, 0.70f, 1.40f }; camara->target = (Vector3){ 0.0f, 0.35f, 4.2f }; } // Plano cerrado villano
 }
 
 void esVasoSeleccionado(Camera3D *camara)
@@ -693,6 +931,154 @@ void esVasoSeleccionado(Camera3D *camara)
     }
 }
 
+void reiniciarPartida(void) {
+    balanceCombate = 50;
+    rondaActual = 1;
+    rachaAciertos = 0;
+    numMovsRonda = 6;
+    velocidadMezcla = 3.2f;
+    vasoConPelota = GetRandomValue(0, 2);
+    vasoElegido = -1;
+    vasoHover = -1;
+    temporizadorEstado = 0.0f;
+    movActivo = 0;
+    villano = 0;
+    cargarTexturaRaylib();
+    cambiarExpresionRaylib("assets/vertices_default.csv");
+    limpiarPila(&pilaHistorial);
+
+    // Limpiar cola si quedaron movimientos pendientes
+    int a, b;
+    while (desencolarMovimiento(&colaMezcla, &a, &b));
+
+    estadoJuego = ESTADO_MOSTRAR;
+}
+
+void dibujarHUD(void) {
+    int sw = GetScreenWidth();
+    int sh = GetScreenHeight();
+
+    // 1. Barra dividida de Tira y Afloja (arriba al centro)
+    int anchoBarra = 420;
+    int altoBarra  = 24;
+    int bx = (sw - anchoBarra) / 2;
+    int by = 22;
+
+    int anchoJugador = (anchoBarra * balanceCombate) / 100;
+    int anchoVillano = anchoBarra - anchoJugador;
+
+    // Fondo y marco
+    DrawRectangle(bx - 3, by - 3, anchoBarra + 6, altoBarra + 6, BLACK);
+    // Lado Jugador (Azul / Dorado)
+    DrawRectangle(bx, by, anchoJugador, altoBarra, (Color){ 40, 140, 230, 255 });
+    // Lado Villano (Carmesí)
+    DrawRectangle(bx + anchoJugador, by, anchoVillano, altoBarra, (Color){ 200, 45, 65, 255 });
+    // Línea divisoria central y marcador actual
+    DrawLine(bx + anchoBarra / 2, by - 5, bx + anchoBarra / 2, by + altoBarra + 5, WHITE);
+    DrawRectangle(bx + anchoJugador - 2, by - 4, 4, altoBarra + 8, GOLD);
+    DrawRectangleLines(bx - 3, by - 3, anchoBarra + 6, altoBarra + 6, LIGHTGRAY);
+
+    // Etiquetas de la barra y ronda
+    DrawText(TextFormat("TU: %d%%", balanceCombate), bx, by + altoBarra + 8, 18, SKYBLUE);
+    const char *txtVillano = TextFormat("ILUSIONISTA: %d%%", 100 - balanceCombate);
+    DrawText(txtVillano, bx + anchoBarra - MeasureText(txtVillano, 18), by + altoBarra + 8, 18, RED);
+    DrawText(TextFormat("RONDA %d  |  RACHA: %d", rondaActual, rachaAciertos), 20, 40, 18, RAYWHITE);
+    DrawText("[P] Pausa", sw - 120, 20, 18, LIGHTGRAY);
+
+    // 2. Mensaje guía inferior según estado
+    const char *msgEstado = "";
+    Color colorMsg = RAYWHITE;
+
+    if (estadoJuego == ESTADO_MOSTRAR) {
+        msgEstado = "Observa donde esta la esfera...";
+        colorMsg = GOLD;
+    } else if (estadoJuego == ESTADO_MEZCLAR) {
+        msgEstado = "Sigue el vaso...";
+        colorMsg = LIGHTGRAY;
+    } else if (estadoJuego == ESTADO_ELEGIR) {
+        msgEstado = "Haz CLIC en el vaso que esconde la esfera";
+        colorMsg = GREEN;
+    } else if (estadoJuego == ESTADO_REVELAR) {
+        if (vasoElegido == vasoConPelota) {
+            msgEstado = "¡ACERTASTE! El ilusionista pierde control";
+            colorMsg = SKYBLUE;
+            bool acerto = (vasoElegido == vasoConPelota);
+			//apilarJugada(&pilaHistorial, rondaActual, vasoElegido, acerto);
+        } else {
+            msgEstado = "¡FALLASTE! El ilusionista gana terreno";
+            colorMsg = RED;
+        }
+    }else if (estadoJuego == ESTADO_CINEMATICA) {
+	    int w = GetScreenWidth();
+	    int h = GetScreenHeight();
+
+	    // Franjas cinematográficas superior e inferior
+	    DrawRectangle(0, 0, w, 65, BLACK);
+	    DrawRectangle(0, h - 85, w, 85, BLACK);
+
+	    // Indicador discreto de tiempo y salto
+	    DrawText(TextFormat("CINEMATICA  %02d / 95s   [ESPACIO] Saltar", (int)tiempoCinematica),
+	             w - 390, 22, 18, GRAY);
+
+	    const char *subtitulo = "";
+	    if (tiempoCinematica < 15.0f)
+	        subtitulo = "Una sala cerrada de ladrillos... Nadie sale de aqui sin vencer al Ilusionista.";
+	    else if (tiempoCinematica < 32.0f)
+	        subtitulo = "Tres copas sobre la mesa y una sola esfera dorada dictaran tu destino.";
+	    else if (tiempoCinematica < 50.0f)
+	        subtitulo = "ILUSIONISTA: \"Crees que tus ojos son mas rapidos que mis manos?\"";
+	    else if (tiempoCinematica < 68.0f)
+	        subtitulo = "ILUSIONISTA: \"Cada error debilitara tu voluntad hasta dejarte atrapado.\"";
+	    else if (tiempoCinematica < 83.0f)
+	        subtitulo = "Observa cada movimiento con precision... la mezcla esta por comenzar.";
+	    else
+	        subtitulo = "Toma tu lugar frente a la mesa. El duelo por tu libertad empieza ahora.";
+
+	    int anchoSub = MeasureText(subtitulo, 22);
+	    DrawText(subtitulo, (w - anchoSub) / 2, h - 55, 22, RAYWHITE);
+	    return;
+	}
+
+    if (msgEstado[0] != '\0') {
+        int anchoTxt = MeasureText(msgEstado, 22);
+        DrawRectangle((sw - anchoTxt) / 2 - 14, sh - 58, anchoTxt + 28, 36, (Color){ 0, 0, 0, 170 });
+        DrawText(msgEstado, (sw - anchoTxt) / 2, sh - 50, 22, colorMsg);
+    }
+
+    // 3. Pantallas superpuestas de PAUSA, VICTORIA y DERROTA
+    if (estadoJuego == ESTADO_PAUSA) {
+        DrawRectangle(0, 0, sw, sh, (Color){ 0, 0, 0, 175 });
+        const char *t = "JUEGO EN PAUSA";
+        const char *sub = "Presiona [P] para continuar";
+        DrawText(t, (sw - MeasureText(t, 44)) / 2, sh / 2 - 40, 44, GOLD);
+        DrawText(sub, (sw - MeasureText(sub, 22)) / 2, sh / 2 + 20, 22, RAYWHITE);
+    } else if (estadoJuego == ESTADO_VICTORIA) {
+        DrawRectangle(0, 0, sw, sh, (Color){ 10, 25, 45, 200 });
+        const char *t = "¡VICTORIA! ROMPISTE LA ILUSION";
+        const char *sub = "Presiona [R] para jugar de nuevo o [ESC] para salir";
+        DrawText(t, (sw - MeasureText(t, 40)) / 2, sh / 2 - 40, 40, GOLD);
+        DrawText(sub, (sw - MeasureText(sub, 22)) / 2, sh / 2 + 20, 22, RAYWHITE);
+    } else if (estadoJuego == ESTADO_DERROTA) {
+        DrawRectangle(0, 0, sw, sh, (Color){ 45, 10, 15, 200 });
+        const char *t = "DERROTA... CAISTE EN SU TRUCO";
+        const char *sub = "Presiona [R] para reintentar o [ESC] para salir";
+        DrawText(t, (sw - MeasureText(t, 40)) / 2, sh / 2 - 40, 40, RED);
+        DrawText(sub, (sw - MeasureText(sub, 22)) / 2, sh / 2 + 20, 22, RAYWHITE);
+    }
+
+    DrawText("HISTORIAL (PILA):", 20, 72, 16, LIGHTGRAY);
+	NodoPila *actual = pilaHistorial.tope;
+	int idx = 0;
+	while (actual != NULL) {
+	    const char *res = actual->acerto ? "ACIERTO" : "FALLO";
+	    Color col = actual->acerto ? GREEN : RED;
+	    DrawText(TextFormat("R%d: Vaso %d -> %s", actual->ronda, actual->vasoElegido, res),
+	             20, 92 + idx * 18, 15, col);
+	    actual = actual->sig;
+	    idx++;
+	}
+}
+
 void imprimirTeclas()
 {
 	puts("0: Default\n1: Feliz\n2: Enojado\n3: Triste");
@@ -712,6 +1098,97 @@ void imprimirDatos()
 	puts("-------------------------------");
 	imprimirAristas(grafo_global);
 	imprimirTeclas();
+}
+
+void lanzarProyectil(Vector3 origen, Vector3 destino, float velocidad, int esDeJugador) {
+    Proyectil *nuevo = (Proyectil *)malloc(sizeof(Proyectil));
+    nuevo->pos = origen;
+    nuevo->radio = 0.14f;
+    nuevo->esDeJugador = esDeJugador;
+
+    // Vector dirección normalizado hacia el objetivo
+    float dx = destino.x - origen.x;
+    float dy = destino.y - origen.y;
+    float dz = destino.z - origen.z;
+    float dist = sqrtf(dx*dx + dy*dy + dz*dz);
+    if (dist < 0.001f) dist = 1.0f;
+
+    nuevo->vel = (Vector3){
+        (dx / dist) * velocidad,
+        (dy / dist) * velocidad,
+        (dz / dist) * velocidad
+    };
+
+    nuevo->sig = listaProyectiles;
+    listaProyectiles = nuevo;
+}
+
+void actualizarProyectiles(void) {
+    float dt = GetFrameTime();
+
+    // Recuperar suavemente el retroceso del villano y el temblor de cámara
+    retrocesoVillanoZ += (0.0f - retrocesoVillanoZ) * 0.10f;
+    if (temblorCamara > 0.0f) {
+        temblorCamara -= dt * 1.8f;
+        if (temblorCamara < 0.0f) temblorCamara = 0.0f;
+    }
+
+    // Esfera de colisión del villano y del jugador
+    Vector3 centroVillano = { 0.0f, 0.85f, 3.3f + retrocesoVillanoZ };
+    float radioVillano = 0.65f;
+
+    Vector3 centroJugador = { 0.0f, 0.0f, 0.3f };
+    float radioJugador = 0.45f;
+
+    Proyectil *actual = listaProyectiles;
+    Proyectil *anterior = NULL;
+
+    while (actual != NULL) {
+        actual->pos.x += actual->vel.x * dt;
+        actual->pos.y += actual->vel.y * dt;
+        actual->pos.z += actual->vel.z * dt;
+
+        int impacto = 0;
+
+        if (actual->esDeJugador) {
+            // Colisión 3D contra la cabeza del ilusionista
+            if (CheckCollisionSpheres(actual->pos, actual->radio, centroVillano, radioVillano)) {
+                retrocesoVillanoZ = 0.45f; // Empuja al villano hacia atrás
+                impacto = 1;
+            }
+        } else {
+            // Colisión 3D contra el protagonista
+            if (CheckCollisionSpheres(actual->pos, actual->radio, centroJugador, radioJugador)) {
+                temblorCamara = 0.35f; // Activa sacudida de impacto
+                impacto = 1;
+            }
+        }
+
+        if (impacto || actual->pos.z > 6.0f || actual->pos.z < -2.0f) {
+            Proyectil *borrar = actual;
+            if (anterior == NULL) {
+                listaProyectiles = actual->sig;
+                actual = listaProyectiles;
+            } else {
+                anterior->sig = actual->sig;
+                actual = anterior->sig;
+            }
+            free(borrar);
+        } else {
+            anterior = actual;
+            actual = actual->sig;
+        }
+    }
+}
+
+void dibujarProyectiles(void) {
+    for (Proyectil *p = listaProyectiles; p != NULL; p = p->sig) {
+        Color cNuc = p->esDeJugador ? GOLD : RED;
+        Color cAura = p->esDeJugador ? (Color){ 255, 220, 80, 110 } : (Color){ 180, 20, 40, 120 };
+
+        DrawSphere(p->pos, p->radio, cNuc);
+        DrawSphere(p->pos, p->radio * 1.6f, cAura); // Aura translúcida alrededor
+    }
 }
 
 Texture2D texturaRostro = { 0 };
@@ -763,7 +1240,7 @@ void cargarTexturaRaylib(void) {
 void dibujarRostro() {
 	rlDrawRenderBatchActive();
     rlPushMatrix();
-        rlTranslatef(trans_x, trans_y, trans_z);
+        rlTranslatef(trans_x, trans_y, trans_z + retrocesoVillanoZ);
         rlRotatef(rot_x, 1.0f, 0.0f, 0.0f);
         rlRotatef(rot_y, 0.0f, 1.0f, 0.0f);
         rlRotatef(rot_z, 0.0f, 0.0f, 1.0f);
@@ -874,6 +1351,54 @@ int medidasOjo(int lado, float *cx, float *cy, float *cz, float *hx, float *hy)
 	return 1;
 }
 
+void dibujarIlusionistaCuerpoYSombrero(void)
+{
+    // Posición base alineada con el rostro del ilusionista (ajusta Z/Y si moviste trans_y/trans_z)
+    float x = trans_x + 0.06;
+    float yCabeza = 0.65f; // Altura aproximada de la cabeza
+    float z = trans_z;        // Detrás de la mesa
+
+    // 1. Sombrero de copa (ala ancha + copa alta + cinta dorada)
+    DrawCylinder((Vector3){ x, yCabeza + 0.42f, z }, 0.65f, 0.65f, 0.06f, 24, (Color){ 20, 20, 28, 255 });
+    DrawCylinderWires((Vector3){ x, yCabeza + 0.42f, z }, 0.65f, 0.65f, 0.06f, 24, DARKPURPLE);
+
+    DrawCylinder((Vector3){ x, yCabeza + 0.505f, z }, 0.40f, 0.44f, 0.60f, 24, (Color){ 25, 25, 35, 255 });
+    DrawCylinderWires((Vector3){ x, yCabeza + 0.505f, z }, 0.40f, 0.44f, 0.60f, 24, DARKPURPLE);
+    DrawCylinder((Vector3){ x, yCabeza + 0.47f, z }, 0.45f, 0.45f, 0.07f, 24, GOLD); // Cinta del sombrero
+
+    // 2. Torso / Capa oscura detrás de la mesa
+    DrawCylinder((Vector3){ x, yCabeza - 1.35f, z + 0.05f }, 0.50f, 0.90f, 1.15f, 20, (Color){ 22, 18, 32, 255 });
+    DrawCylinderWires((Vector3){ x, yCabeza - 1.30f, z + 0.05f }, 0.50f, 0.90f, 1.15f, 20, DARKPURPLE);
+}
+
+void dibujarProtagonistaManos(void)
+{
+    // Retroceso visual leve cuando lanzas un ataque (si temblorCamara > 0 o al revelar)
+    float impulso = (estadoJuego == ESTADO_REVELAR && vasoElegido == vasoConPelota) ? 0.18f : 0.0f;
+
+    // Mano y antebrazo IZQUIERDO apoyados en el borde delantero de la mesa
+    rlPushMatrix();
+        rlTranslatef(-1.05f, -0.44f, 1.95f + impulso);
+        rlRotatef(24.0f, 0.0f, 1.0f, 0.0f);
+        // Antebrazo (manga oscura)
+        DrawCube((Vector3){ 0.0f, 0.0f, -0.35f }, 0.20f, 0.14f, 0.65f, (Color){ 35, 55, 95, 255 });
+        DrawCubeWires((Vector3){ 0.0f, 0.0f, -0.35f }, 0.20f, 0.14f, 0.65f, SKYBLUE);
+        // Mano (guante/piel)
+        DrawSphere((Vector3){ 0.0f, 0.02f, 0.06f }, 0.11f, BEIGE);
+    rlPopMatrix();
+
+    // Mano y antebrazo DERECHO apoyados en el borde delantero de la mesa
+    rlPushMatrix();
+        rlTranslatef(1.05f, -0.44f, 1.95f + impulso);
+        rlRotatef(-24.0f, 0.0f, 1.0f, 0.0f);
+        // Antebrazo (manga oscura)
+        DrawCube((Vector3){ 0.0f, 0.0f, -0.35f }, 0.20f, 0.14f, 0.65f, (Color){ 35, 55, 95, 255 });
+        DrawCubeWires((Vector3){ 0.0f, 0.0f, -0.35f }, 0.20f, 0.14f, 0.65f, SKYBLUE);
+        // Mano
+		DrawSphere((Vector3){ 0.0f, 0.02f, 0.06f }, 0.11f, BEIGE);
+    rlPopMatrix();
+}
+
 void interpolar_movimiento(float *eje, float pos_base, float pos_destino, float iframe, float mframe) {
     float t = (float)(contador_frame - iframe) / (mframe - iframe);
     if (t < 0.0f) t = 0.0f;
@@ -963,4 +1488,18 @@ void limpiarTriangulo(Triangulo **triangulos)
 	free(aux);
 
 	limpiarTriangulo(triangulos);
+}
+
+void limpiarMemoria()
+{
+	UnloadTexture(texturaRostro);
+    UnloadTexture(texMadera);
+    UnloadTexture(texLadrillos);
+    UnloadModel(modeloMesa);
+    UnloadModel(modeloPiso);
+    UnloadModel(modeloPared);
+
+	limpiarGrafo(&grafo_global);
+    limpiarTriangulo(&triangulos);
+    limpiarPila(&pilaHistorial);
 }
