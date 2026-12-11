@@ -63,6 +63,8 @@ int texture_id;
 float tex_u[256], tex_v[256];
 unsigned char imagen[TEX_HEIGHT][TEX_WIDTH][3];
 
+Sound musicaMenu;
+
 float tiempoCinematica = 0.0f;
 int contador_frame = 0;
 int animando = 0;
@@ -828,6 +830,12 @@ void init(Camera3D *camara)
 
 	modeloPared = LoadModelFromMesh(GenMeshCube(16.0f, 8.0f, 0.3f));
 	modeloPared.materials[0].maps[MATERIAL_MAP_DIFFUSE].texture = texLadrillos;
+
+	musicaMenu = LoadSound("assets/menu.ogg");
+    if (IsSoundValid(musicaMenu)) {
+		SetSoundVolume(musicaMenu, 0.7f);
+		PlaySound(musicaMenu);
+	}
 }
 
 void display(Camera3D *camara){
@@ -873,6 +881,10 @@ void display(Camera3D *camara){
 		dibujarHUD();
         DrawFPS(10, 10);
     EndDrawing();
+
+    if (!IsSoundPlaying(musicaMenu)) {
+        PlaySound(musicaMenu);
+    }
 }
 
 void teclaPresionada(Camera3D *camara)
@@ -884,8 +896,6 @@ void teclaPresionada(Camera3D *camara)
     // Mitad del fovy (22.5 grados a radianes) para no salir del campo de visión
     float limiteY = distanciaZ * tanf((camara->fovy * 0.5f) * DEG2RAD);
     float limiteX = limiteY * ((float)GetScreenWidth() / (float)GetScreenHeight());
-
-    if (IsKeyPressed(KEY_ONE)) cambiarExpresionRaylib("assets/vertices_feliz.csv");
 
     if (IsKeyDown(KEY_UP)    && camara->target.y <= limiteY) camara->target.y += 0.03f;
     if (IsKeyDown(KEY_DOWN)  && camara->target.y >= -limiteY) camara->target.y -= 0.03f;
@@ -1495,9 +1505,13 @@ void limpiarMemoria()
 	UnloadTexture(texturaRostro);
     UnloadTexture(texMadera);
     UnloadTexture(texLadrillos);
+    
     UnloadModel(modeloMesa);
     UnloadModel(modeloPiso);
     UnloadModel(modeloPared);
+
+    UnloadSound(musicaMenu);
+	CloseAudioDevice();
 
 	limpiarGrafo(&grafo_global);
     limpiarTriangulo(&triangulos);
